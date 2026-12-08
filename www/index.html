@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Visionbot Control Panel</title>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #f0f2f5; color: #333; }
+
+.header { background: #1a1a2e; color: #fff; padding: 16px 24px; display: flex; align-items: center; justify-content: space-between; }
+.header h1 { font-size: 20px; font-weight: 600; }
+.header .version { font-size: 12px; opacity: 0.6; }
+
+.container { max-width: 960px; margin: 24px auto; padding: 0 16px; }
+
+.card { background: #fff; border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 20px; overflow: hidden; }
+.card-header { padding: 16px 20px; border-bottom: 1px solid #f0f0f0; display: flex; align-items: center; justify-content: space-between; }
+.card-header h2 { font-size: 16px; font-weight: 600; }
+.card-body { padding: 20px; }
+
+/* Video player */
+.video-wrapper { position: relative; width: 100%; background: #000; border-radius: 8px; overflow: hidden; aspect-ratio: 16/9; }
+.video-wrapper video { width: 100%; height: 100%; object-fit: contain; }
+.video-overlay { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #888; font-size: 14px; pointer-events: none; }
+.video-overlay.hidden { display: none; }
+.video-controls { display: flex; gap: 12px; margin-top: 12px; align-items: center; }
+.video-controls .btn-sm { padding: 8px 20px; }
+
+/* Stream control */
+.stream-status { display: flex; align-items: center; gap: 12px; margin-bottom: 20px; }
+.status-dot { width: 12px; height: 12px; border-radius: 50%; background: #ccc; }
+.status-dot.active { background: #52c41a; box-shadow: 0 0 8px rgba(82,196,26,0.5); animation: pulse 2s infinite; }
+@keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.5; } }
+.status-text { font-size: 14px; }
+.status-text .label { color: #888; }
+.status-text .value { font-weight: 600; margin-left: 6px; }
+
+.stream-config { display: grid; grid-template-columns: auto 1fr; gap: 10px 16px; align-items: center; margin-bottom: 20px; }
+.stream-config label { font-size: 14px; color: #666; text-align: right; }
+.stream-config input { padding: 8px 12px; border: 1px solid #d9d9d9; border-radius: 6px; font-size: 14px; width: 100%; }
+.stream-config input:focus { outline: none; border-color: #1890ff; box-shadow: 0 0 0 2px rgba(24,144,255,0.2); }
+.stream-config input[readonly] { background: #fafafa; color: #555; }
+
+.hint { font-size: 12px; color: #999; margin-bottom: 20px; }
+
+.btn-group { display: flex; gap: 12px; }
+.btn { padding: 10px 32px; border: none; border-radius: 6px; font-size: 14px; font-weight: 500; cursor: pointer; transition: all 0.2s; }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.btn-start { background: #52c41a; color: #fff; }
+.btn-start:hover:not(:disabled) { background: #45b017; }
+.btn-stop { background: #ff4d4f; color: #fff; }
+.btn-stop:hover:not(:disabled) { background: #e04345; }
+.btn-primary { background: #1890ff; color: #fff; }
+.btn-primary:hover:not(:disabled) { background: #0e7de5; }
+.btn-sm { padding: 6px 16px; font-size: 12px; }
+
+/* Log */
+.log-box { background: #1a1a2e; color: #a0d911; font-family: "SF Mono", "Cascadia Code", Consolas, monospace; font-size: 12px; padding: 16px; border-radius: 8px; height: 180px; overflow-y: auto; line-height: 1.6; }
+.log-box .time { color: #666; margin-right: 8px; }
+.log-box .err { color: #ff4d4f; }
+.log-box .ok { color: #52c41a; }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>Visionbot Control Panel</h1>
+  <span class="version">v0.3.0</span>
+</div>
+
+<div class="container">
+
+  <!-- Live Preview (WebRTC via WHEP) -->
+  <div class="card">
+    <div class="card-header"><h2>Live Preview (WebRTC)</h2></div>
+    <div class="card-body">
+      <div class="video-wrapper">
+        <video id="webrtcVideo" autoplay muted playsinline></video>
+        <div class="video-overlay" id="videoOverlay">No Signal</div>
+      </div>
+      <div class="video-controls">
+        <button class="btn btn-start btn-sm" id="btnPlay" onclick="connectWebRTC()">Play</button>
+        <button class="btn btn-stop btn-sm" id="btnStopPlay" onclick="disconnectWebRTC()" disabled>Stop</button>
+        <button class="btn btn-primary btn-sm" onclick="goToRun()">分析</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- IMX219 Stream Control -->
+  <div class="card">
+    <div class="card-header">
+      <h2>Stream Control</h2>
+      <button class="btn btn-primary btn-sm" onclick="refreshStatus()">Refresh</button>
+    </div>
+    <div class="card-body">
+      <div class="stream-status">
+        <div class="status-dot" id="statusDot"></div>
+        <div class="status-text">
+          <span class="label">Status:</span>
+          <span class="value" id="statusText">Unknown</span>
+        </div>
+      </div>
+
+      <div class="stream-config">
+        <label>Script</label>
+        <input type="text" id="scriptPath" value="" placeholder="push script on server" readonly>
+        <label>RTSP URL</label>
+        <input type="text" id="rtspUrl" value="rtsp://192.168.5.103:8554/live/test" placeholder="rtsp://host:port/path">
+        <label>WebRTC</label>
+        <input type="text" id="webrtcAddr" value="192.168.5.103:8889" placeholder="host:port (mediamtx WHEP)">
+      </div>
+
+      <p class="hint">Start stream, then WebRTC auto-connects via WHEP. Manual Play also available above.</p>
+
+      <div class="btn-group">
+        <button class="btn btn-start" id="btnStart" onclick="startStream()">Start Stream</button>
+        <button class="btn btn-stop" id="btnStop" onclick="stopStream()" disabled>Stop Stream</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Event Log -->
+  <div class="card">
+    <div class="card-header">
+      <h2>Event Log</h2>
+      <button class="btn btn-primary btn-sm" onclick="clearLog()">Clear</button>
+    </div>
+    <div class="card-body">
+      <div class="log-box" id="logBox"></div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+
+let pc = null;      // RTCPeerConnection
+let pcGen = 0;      // bump to cancel in-flight connections / retries
+
+function log(msg, cls) {
+  const box = document.getElementById('logBox');
+  const row = document.createElement('div');
+  const time = document.createElement('span');
+  time.className = 'time';
+  time.textContent = '[' + new Date().toLocaleTimeString() + ']';
+  const text = document.createElement('span');
+  if (cls) text.className = cls;
+  text.textContent = msg;
+  row.appendChild(time);
+  row.appendChild(text);
+  box.appendChild(row);
+  box.scrollTop = box.scrollHeight;
+}
+
+function clearLog() {
+  document.getElementById('logBox').innerHTML = '';
+}
+
+function updateUI(data) {
+  const dot = document.getElementById('statusDot');
+  const text = document.getElementById('statusText');
+  const btnStart = document.getElementById('btnStart');
+  const btnStop = document.getElementById('btnStop');
+  const script = document.getElementById('scriptPath');
+
+  if (data.script) script.value = data.script;
+
+  if (data.running) {
+    dot.className = 'status-dot active';
+    text.textContent = 'Streaming';
+    text.style.color = '#52c41a';
+    btnStart.disabled = true;
+    btnStop.disabled = false;
+  } else {
+    dot.className = 'status-dot';
+    text.textContent = 'Stopped';
+    text.style.color = '#999';
+    btnStart.disabled = false;
+    btnStop.disabled = true;
+  }
+}
+
+function refreshStatus() {
+  fetch('/api/stream/status')
+    .then(r => r.json())
+    .then(data => { updateUI(data); })
+    .catch(e => { log('Status fetch failed: ' + e.message, 'err'); });
+}
+
+function startStream() {
+  log('Starting stream script...');
+  fetch('/api/stream/start', { method: 'POST' })
+    .then(r => r.json())
+    .then(data => {
+      log('Stream started: ' + JSON.stringify(data), 'ok');
+      refreshStatus();
+      // mediamtx needs 3-8s to receive the RTSP push; connectWebRTC retries internally
+      setTimeout(connectWebRTC, 500);
+    })
+    .catch(e => { log('Start failed: ' + e.message, 'err'); });
+}
+
+function stopStream() {
+  log('Stopping stream...');
+  disconnectWebRTC();
+  fetch('/api/stream/stop', { method: 'POST' })
+    .then(r => r.json())
+    .then(data => { log('Stream stopped: ' + JSON.stringify(data), 'ok'); refreshStatus(); })
+    .catch(e => { log('Stop failed: ' + e.message, 'err'); });
+}
+
+// ---------- WebRTC player via WHEP (mediamtx) ----------
+
+function getWhepUrl() {
+  const rtsp = document.getElementById('rtspUrl').value.trim();
+  const webrtcHost = document.getElementById('webrtcAddr').value.trim();
+  // Extract path part from rtsp URL (e.g. /live/test)
+  const m = rtsp.match(/^rtsp:\/\/[^/]+(\/[^?]*)/);
+  const path = m ? m[1] : '/live/test';
+  return 'http://' + webrtcHost + path + '/whep';
+}
+
+async function connectWebRTC() {
+  const webrtcHost = document.getElementById('webrtcAddr').value.trim();
+  if (!webrtcHost) { log('WebRTC host is empty', 'err'); return; }
+
+  const myGen = ++pcGen;            // cancel any in-flight retries
+  if (pc) { try { pc.close(); } catch(e) {} pc = null; }
+
+  const video = document.getElementById('webrtcVideo');
+  const overlay = document.getElementById('videoOverlay');
+  const btnPlay = document.getElementById('btnPlay');
+  const btnStopPlay = document.getElementById('btnStopPlay');
+
+  const MAX_RETRIES = 15;
+  const RETRY_MS = 1000;
+
+  for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+    if (myGen !== pcGen) return;    // superseded by a newer connect / disconnect
+
+    if (attempt > 1) {
+      log('Retry ' + (attempt - 1) + '/' + (MAX_RETRIES - 1) + ' in ' + RETRY_MS + 'ms...');
+      await new Promise(r => setTimeout(r, RETRY_MS));
+      if (myGen !== pcGen) return;
+    }
+
+    try {
+      if (pc) { try { pc.close(); } catch(e) {} pc = null; }
+      pc = new RTCPeerConnection();
+      pc.addTransceiver('video', { direction: 'recvonly' });
+      pc.addTransceiver('audio', { direction: 'recvonly' });
+
+      pc.ontrack = (e) => {
+        video.srcObject = e.streams[0];
+        overlay.classList.add('hidden');
+        btnPlay.disabled = true;
+        btnStopPlay.disabled = false;
+        log('WebRTC track received: ' + e.track.kind, 'ok');
+      };
+
+      pc.onconnectionstatechange = () => {
+        if (!pc) return;
+        const state = pc.connectionState;
+        log('WebRTC connection: ' + state);
+        if (state === 'failed' || state === 'disconnected' || state === 'closed') {
+          overlay.classList.remove('hidden');
+          btnPlay.disabled = false;
+          btnStopPlay.disabled = true;
+        }
+      };
+
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+
+      // Wait for ICE gathering to complete (LAN is fast; cap at 2s)
+      await new Promise(resolve => {
+        if (pc && pc.iceGatheringState === 'complete') return resolve();
+        const done = () => { if (pc && pc.iceGatheringState === 'complete') resolve(); };
+        if (pc) pc.onicegatheringstatechange = done;
+        setTimeout(resolve, 2000);
+      });
+      if (myGen !== pcGen) return;
+
+      const whepUrl = getWhepUrl();
+      if (attempt === 1) log('WHEP POST -> ' + whepUrl);
+
+      const resp = await fetch(whepUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/sdp' },
+        body: pc.localDescription.sdp
+      });
+      if (myGen !== pcGen) return;
+
+      if (resp.status === 404) {
+        // mediamtx hasn't registered the stream yet — try again
+        const detail = await resp.text();
+        log('WHEP 404 (stream not ready): ' + detail.slice(0, 80));
+        continue;
+      }
+      if (!resp.ok) {
+        const detail = await resp.text();
+        throw new Error('WHEP ' + resp.status + ' ' + detail.slice(0, 120));
+      }
+
+      const answerSdp = await resp.text();
+      await pc.setRemoteDescription({ type: 'answer', sdp: answerSdp });
+      log('WebRTC SDP answer applied', 'ok');
+      return;   // success
+    } catch (err) {
+      if (myGen !== pcGen) return;
+      const msg = err.message || String(err);
+      // Network errors (mediamtx not reachable yet) are also retryable
+      if (err instanceof TypeError || /Failed to fetch|NetworkError/i.test(msg)) {
+        log('WHEP network error, will retry: ' + msg.slice(0, 80));
+        continue;
+      }
+      log('WebRTC connect failed: ' + msg, 'err');
+      overlay.classList.remove('hidden');
+      btnPlay.disabled = false;
+      btnStopPlay.disabled = true;
+      if (pc) { try { pc.close(); } catch(e) {} pc = null; }
+      return;
+    }
+  }
+
+  // Exhausted retries
+  if (myGen === pcGen) {
+    log('WebRTC connect failed: mediamtx did not produce stream after ' + MAX_RETRIES + ' attempts', 'err');
+    overlay.classList.remove('hidden');
+    btnPlay.disabled = false;
+    btnStopPlay.disabled = true;
+    if (pc) { try { pc.close(); } catch(e) {} pc = null; }
+  }
+}
+
+function disconnectWebRTC() {
+  pcGen++;                          // cancel any pending retry / ICE loop
+  if (pc) {
+    try { pc.close(); } catch(e) {}
+    pc = null;
+    const video = document.getElementById('webrtcVideo');
+    video.srcObject = null;
+    document.getElementById('videoOverlay').classList.remove('hidden');
+    document.getElementById('btnPlay').disabled = false;
+    document.getElementById('btnStopPlay').disabled = true;
+    log('WebRTC disconnected');
+  }
+}
+
+// 进入分析页前先停掉推流脚本，释放摄像头/RTSP 资源，再跳转
+function goToRun() {
+  disconnectWebRTC();   // 断开 WebRTC 预览
+  fetch('/api/stream/stop', { method: 'POST' })
+    .then(r => r.json())
+    .then(data => { log('Stream stopped: ' + JSON.stringify(data)); })
+    .catch(e => { log('Stop stream failed: ' + e.message, 'err'); })
+    .finally(() => { location.href = 'http://' + location.hostname + ':9990/run.html'; });
+}
+
+// Init
+refreshStatus();
+setInterval(refreshStatus, 5000);
+</script>
+</body>
+</html>
